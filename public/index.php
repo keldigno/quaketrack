@@ -97,7 +97,7 @@ try {
     });
     map.fitBounds(BATANGAS_BOX);
     map.setMinZoom(map.getZoom());   // zooming out further than "all of Batangas" is not allowed
-    L.polygon(BATANGAS, {color: '#12203a', weight: 2, dashArray: '6 6', fill: false, interactive: false}).addTo(map);
+    L.polygon(BATANGAS, {color: '#4e342e', weight: 2, dashArray: '6 6', fill: false, interactive: false}).addTo(map);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
       attribution: '&copy; OpenStreetMap contributors'
@@ -125,7 +125,7 @@ try {
     saved.forEach(function (r) {
       if (!inBatangas(Number(r.latitude), Number(r.longitude))) return;   // Batangas only
       var mag = Number(r.magnitude);
-      circle(Number(r.latitude), Number(r.longitude), mag, '#12203a', 3)
+      circle(Number(r.latitude), Number(r.longitude), mag, '#4e342e', 3)
         .bindPopup('<b>' + esc(r.location) + '</b><br>Magnitude ' + mag.toFixed(1) +
                    '<br>Depth ' + Number(r.depth_km).toFixed(1) + ' km<br>' + esc(r.occurred_at) +
                    '<br>' + esc(r.description || '') + '<br><i>Saved record</i>')

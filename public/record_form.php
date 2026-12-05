@@ -121,7 +121,7 @@ require __DIR__ . '/includes/header.php';
 .qt-header-icon {
     width: 30px;
     height: 30px;
-    background: #1d63ed;
+    background: #6d4c41;
     color: #fff;
     border-radius: 50%;
     display: flex;
@@ -139,9 +139,9 @@ require __DIR__ . '/includes/header.php';
 
 /* Top Info Banner */
 .qt-info-banner {
-    background: #eff6ff;
-    border: 1px solid #dbeafe;
-    color: #1e3a8a;
+    background: #f3ece8;
+    border: 1px solid #d7ccc8;
+    color: #4e342e;
     padding: 12px 16px;
     border-radius: 8px;
     display: flex;
@@ -152,7 +152,7 @@ require __DIR__ . '/includes/header.php';
 }
 
 .qt-info-banner i {
-    color: #1d63ed;
+    color: #6d4c41;
     font-size: 16px;
 }
 
@@ -205,8 +205,8 @@ require __DIR__ . '/includes/header.php';
 }
 
 .qt-input-group:focus-within {
-    border-color: #1d63ed;
-    box-shadow: 0 0 0 3px rgba(29, 99, 237, 0.12);
+    border-color: #6d4c41;
+    box-shadow: 0 0 0 3px rgba(109, 76, 65, 0.12);
 }
 
 .qt-input-prefix {
@@ -278,7 +278,7 @@ require __DIR__ . '/includes/header.php';
 }
 
 .btn-qt-primary {
-    background: #1d63ed;
+    background: #6d4c41;
     color: #ffffff;
     border: none;
     padding: 9px 16px;
@@ -293,7 +293,7 @@ require __DIR__ . '/includes/header.php';
 }
 
 .btn-qt-primary:hover {
-    background: #1e40af;
+    background: #5d4037;
 }
 
 .btn-qt-secondary {
@@ -346,8 +346,8 @@ require __DIR__ . '/includes/header.php';
 }
 
 .recent-quake-box {
-    background: linear-gradient(135deg, #f5f3ff 0%, #eff6ff 100%);
-    border: 1px solid #e0e7ff;
+    background: linear-gradient(135deg, #f7f1ec 0%, #fbf7f4 100%);
+    border: 1px solid #e6d9d2;
     border-radius: 12px;
     padding: 18px 20px;
     display: flex;
@@ -357,8 +357,8 @@ require __DIR__ . '/includes/header.php';
 }
 
 .recent-quake-box.active-edit {
-    border: 2px solid #1d63ed;
-    background: #eff6ff;
+    border: 2px solid #6d4c41;
+    background: #f3ece8;
 }
 
 .waveform-box {
@@ -415,8 +415,8 @@ require __DIR__ . '/includes/header.php';
 
 .btn-card-edit {
     background: #ffffff;
-    color: #1d63ed;
-    border: 1px solid #bfdbfe;
+    color: #6d4c41;
+    border: 1px solid #d7ccc8;
     padding: 4px 10px;
     border-radius: 6px;
     font-size: 12px;
@@ -429,9 +429,9 @@ require __DIR__ . '/includes/header.php';
 }
 
 .btn-card-edit:hover {
-    background: #1d63ed;
+    background: #6d4c41;
     color: #ffffff;
-    border-color: #1d63ed;
+    border-color: #6d4c41;
 }
 
 .btn-card-delete {
@@ -480,7 +480,7 @@ require __DIR__ . '/includes/header.php';
 }
 
 .view-details-link {
-    color: #1d63ed;
+    color: #6d4c41;
     font-size: 13px;
     font-weight: 600;
     text-decoration: none;
