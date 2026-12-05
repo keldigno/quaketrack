@@ -1,16 +1,17 @@
 <?php
 // config.php - included by every page: settings, session, database, security helpers.
 
-// ============ CHANGE THESE 4 VALUES WHEN YOU UPLOAD ONLINE ============
+// ============ DATABASE SETTINGS (env overrides for Docker/prod) ============
 // Get them from your hosting control panel (MySQL Databases section).
-const DB_HOST = '127.0.0.1';      // online: often 'localhost' or something like 'sql123.yourhost.com'
-const DB_NAME = 'quake_finals';   // online: the database name your host gave you
-const DB_USER = 'root';           // online: NEVER use root. Use the database user from your host
-const DB_PASS = '';               // online: the strong password you created
-const SHOW_ERRORS = false;        // set to true ONLY while fixing problems, then back to false
-const SYNC_EVERY = 300;           // auto-add new earthquakes from USGS at most once every 300 seconds (5 minutes)
-const SYNC_MIN_MAG = 2.5;         // smallest magnitude that is added automatically
-const IOT_API_KEY_HASH = 'e37223a7d071ade953658ce2875d1a82a3b740f382ce22295a0b4a2eddb2d822'; // SHA-256 of the IoT device token
+// Environment variables override these defaults (used by Docker / VPS).
+define('DB_HOST',         getenv('DB_HOST')      ?: '127.0.0.1');      // online: often 'localhost' or something like 'sql123.yourhost.com'
+define('DB_NAME',         getenv('DB_NAME')      ?: 'quake_finals');   // online: the database name your host gave you
+define('DB_USER',         getenv('DB_USER')      ?: 'root');           // online: NEVER use root. Use the database user from your host
+define('DB_PASS',         getenv('DB_PASS')      ?: '');               // online: the strong password you created
+define('SHOW_ERRORS',     filter_var(getenv('SHOW_ERRORS') ?: '0', FILTER_VALIDATE_BOOLEAN)); // set to true ONLY while fixing problems, then back to false
+define('SYNC_EVERY',      (int)(getenv('SYNC_EVERY') ?: '300'));       // auto-add new earthquakes from USGS at most once every 300 seconds (5 minutes)
+define('SYNC_MIN_MAG',    (float)(getenv('SYNC_MIN_MAG') ?: '2.5'));   // smallest magnitude that is added automatically
+define('IOT_API_KEY_HASH',getenv('IOT_API_KEY_HASH') ?: 'e37223a7d071ade953658ce2875d1a82a3b740f382ce22295a0b4a2eddb2d822'); // SHA-256 of the IoT device token
 // =======================================================================
 
 // Hide error details from visitors (they are written to the server log instead).

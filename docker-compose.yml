@@ -1,0 +1,46 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8082:80"
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: quake_finals
+      DB_USER: quakeuser
+      DB_PASS: ${DB_PASSWORD}
+      SHOW_ERRORS: "false"
+      SYNC_EVERY: "300"
+      SYNC_MIN_MAG: "2.5"
+      IOT_API_KEY_HASH: ${IOT_API_KEY_HASH}
+    depends_on:
+      db:
+        condition: service_started
+
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: quake_finals
+      MARIADB_USER: quakeuser
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - database-data:/var/lib/mysql
+      - ./database/database.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+  phpmyadmin:
+    image: phpmyadmin:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8083:80"
+    environment:
+      PMA_HOST: db
+      PMA_PORT: 3306
+      PMA_ARBITRARY: 1
+    depends_on:
+      db:
+        condition: service_started
+
+volumes:
+  database-data:
