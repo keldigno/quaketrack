@@ -232,7 +232,7 @@ require __DIR__ . '/includes/header.php';
         <div class="preference-item">
             <div>
                 <strong>System Name</strong>
-                <p>QuakeTrack Monitoring System</p>
+                <p>QuakeTrack Vibration Monitor</p>
             </div>
             <span>🌐</span>
         </div>
@@ -248,7 +248,7 @@ require __DIR__ . '/includes/header.php';
         <div class="preference-item">
             <div>
                 <strong>Data Source</strong>
-                <p>USGS Earthquake Data</p>
+                <p>Vibration Sensor (ESP32)</p>
             </div>
             <span>📊</span>
         </div>

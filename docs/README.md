@@ -1,6 +1,6 @@
 # QuakeTrack
 
-Batangas earthquake map and admin records system. The public page shows live USGS earthquakes inside Batangas plus records saved in MySQL. Admin pages handle records, history, password changes, and dashboard statistics.
+Vibration detection & event tracking system. A binary vibration sensor (ESP32) posts each detected shake; the public page shows a live vibration monitor, and admin pages handle the event log, history, sensor sites, password changes, and dashboard statistics. No real earthquake magnitudes; "intensity" (Low / Medium / High) is derived from trigger frequency.
 
 This is a school project. It is not an official warning system.
 
@@ -18,15 +18,15 @@ QuakeTrack/
 ├─ iot/
 │  └─ esp32_readings/     ESP32 sender sketch
 └─ public/                Web root
-   ├─ index.php           Public live map
+   ├─ index.php           Public live vibration monitor
    ├─ login.php
    ├─ dashboard.php
    ├─ records.php
-   ├─ record_form.php
+   ├─ sites.php           Admin: manage sensor sites
    ├─ history.php
    ├─ settings.php
-   ├─ api_stats.php
-   ├─ sync.php
+   ├─ api_stats.php       Admin dashboard JSON
+   ├─ live_status.php     Public live monitor JSON
    ├─ api/
    │  └─ readings.php     IoT readings endpoint
    ├─ includes/
@@ -35,7 +35,7 @@ QuakeTrack/
 
 ## Local setup with XAMPP
 
-Requirements: XAMPP with Apache/PHP 8+ and MySQL, plus internet access for the map and USGS data.
+Requirements: XAMPP with Apache/PHP 8+ and MySQL.
 
 1. Open the XAMPP Control Panel and start **MySQL**.
 
@@ -103,23 +103,22 @@ Keep the CMD window open while using the site. Press `Ctrl+C` to stop the server
 
 6. Open your domain and log in with the default account, then change the password immediately.
 
-## Live USGS sync
+## Vibration sensor events
 
-The public map and admin dashboard call `sync.php` in the background. It adds new Batangas earthquakes with magnitude 2.5 or higher, at most once every 5 minutes from normal page traffic.
+Events come from the vibration sensor (ESP32), not USGS. The sensor posts one event per detected vibration (`0 → 1`); the server stores each event and the public monitor, admin dashboard, records, and history read from MySQL.
 
-On cPanel, you can add an optional cron job every 5 minutes:
+Only `0 → 1` rising-edge vibration triggers are sent; idle `0` readings are not posted. The device holds the sound/alarm on for **3 seconds** after the last vibration, matching `ALARM_HOLD_SEC = 3`.
 
-```text
-/usr/local/bin/php /home/YOURUSER/public_html/sync.php
-```
+### Managing sensor sites
 
-Without cron, the sync still runs when someone opens the map or dashboard.
+Open **Sensor Sites** in the admin area (`sites.php`) to add/edit/delete sites. A site has a **name** plus an optional **device key**; set the ESP32's `SENSOR_ID` to that device key so events are labeled with the right site name. On an existing database, `ensure_schema()` adds the `sites`, `duration_sec`, and `site_id` pieces automatically; fresh imports get them from `database/database.sql`.
 
-Adjust these values at the top of `app/config.php`:
+### Reviewing old earthquake rows
 
-```php
-SYNC_EVERY
-SYNC_MIN_MAG
+If your database already contains old USGS/fictional earthquake records, you can clear them (back up first!):
+
+```sql
+DELETE FROM earthquakes WHERE usgs_id IS NOT NULL;   -- old auto-imported USGS rows
 ```
 
 ## IoT device readings
@@ -130,12 +129,12 @@ Devices can send readings to:
 POST /api/readings.php
 ```
 
-The endpoint requires a device token and converts the payload into an `earthquakes` record. See `docs/IOT_API.md` for the request format, authentication, and examples.
+The endpoint requires a device token and converts the payload into a vibration-event record. See `docs/IOT_API.md` for the request format, authentication, and examples.
 
 ## Notes
 
 - `style.css` is in `public/assets/`.
 - `header.php` and `footer.php` are in `public/includes/`.
 - `.htaccess` stays inside `public/`.
-- Sample earthquake rows in `database.sql` are fictional.
-- Live quake data comes from USGS. Official warnings should come from PHIVOLCS.
+- Sample vibration rows in `database.sql` are fictional.
+- Official earthquake warnings should come from PHIVOLCS or another official warning system.

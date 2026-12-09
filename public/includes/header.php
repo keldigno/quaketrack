@@ -13,10 +13,9 @@
   <div class="sidebar">
     <div class="brand">Quake<span>Track</span></div>
     <a href="dashboard.php"   class="<?= $page == 'dashboard' ? 'active' : '' ?>">Dashboard</a>
-    <a href="records.php"     class="<?= $page == 'records'   ? 'active' : '' ?>">Earthquake Records</a>
-    <a href="record_form.php" class="<?= $page == 'add'       ? 'active' : '' ?>">Add Earthquake</a>
+    <a href="records.php"     class="<?= $page == 'records'   ? 'active' : '' ?>">Vibration Records</a>
+    <a href="sites.php"       class="<?= $page == 'sites'     ? 'active' : '' ?>">Sensor Sites</a>
     <a href="history.php"     class="<?= $page == 'history'   ? 'active' : '' ?>">History</a>
-    <a href="index.php">Live Map (public)</a>
     <a href="settings.php"    class="<?= $page == 'settings'  ? 'active' : '' ?>">Settings</a>
     <a href="logout.php">Log Out</a>
   </div>

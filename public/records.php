@@ -1,5 +1,6 @@
 <?php
-// Records page: list, search, filter by magnitude, delete.
+// Records page: list, search, filter by intensity, delete.
+// Events are sensor-driven (ESP32 vibration sensor); no manual add/edit.
 require __DIR__ . '/../app/config.php';
 require_login();
 
@@ -18,16 +19,16 @@ $mag = $_GET['mag'] ?? '';
 
 $sql = 'SELECT * FROM earthquakes WHERE (location LIKE ? OR description LIKE ?)';
 $params = ['%' . $q . '%', '%' . $q . '%'];
-if ($mag == 'low')       $sql .= ' AND magnitude < 3';
-elseif ($mag == 'mid')   $sql .= ' AND magnitude >= 3 AND magnitude < 5';
-elseif ($mag == 'high')  $sql .= ' AND magnitude >= 5';
-$sql .= ' ORDER BY occurred_at DESC';
+if ($mag == 'low')       $sql .= ' AND magnitude < 3';            // Low
+elseif ($mag == 'mid')   $sql .= ' AND magnitude >= 3 AND magnitude < 5';   // Medium
+elseif ($mag == 'high')  $sql .= ' AND magnitude >= 5';           // High
+$sql .= ' ORDER BY occurred_at DESC, id DESC';
 
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $rows = $stmt->fetchAll();
 
-$title = 'Earthquake Records';
+$title = 'Vibration Events';
 $page = 'records';
 require __DIR__ . '/includes/header.php';
 ?>
@@ -35,25 +36,24 @@ require __DIR__ . '/includes/header.php';
   <form method="get" class="filters">
     <input type="text" name="q" placeholder="Search location or notes..." value="<?= e($q) ?>">
     <select name="mag">
-      <option value="">All magnitudes</option>
-      <option value="low"  <?= $mag == 'low'  ? 'selected' : '' ?>>Below 3.0</option>
-      <option value="mid"  <?= $mag == 'mid'  ? 'selected' : '' ?>>3.0 - 4.9</option>
-      <option value="high" <?= $mag == 'high' ? 'selected' : '' ?>>5.0 and above</option>
+      <option value="">All intensities</option>
+      <option value="low"  <?= $mag == 'low'  ? 'selected' : '' ?>>Low</option>
+      <option value="mid"  <?= $mag == 'mid'  ? 'selected' : '' ?>>Medium</option>
+      <option value="high" <?= $mag == 'high' ? 'selected' : '' ?>>High</option>
     </select>
     <button type="submit">Search</button>
   </form>
 
   <table>
-    <tr><th>Date / Time</th><th>Location</th><th>Magnitude</th><th>Depth (km)</th><th>Notes</th><th>Actions</th></tr>
+    <tr><th>Date / Time</th><th>Location</th><th>Intensity</th><th>Duration</th><th>Notes</th><th>Actions</th></tr>
     <?php foreach ($rows as $r): ?>
     <tr>
       <td><?= date('M d, Y h:i A', strtotime($r['occurred_at'])) ?></td>
       <td><?= e($r['location']) ?></td>
-      <td><?= number_format($r['magnitude'], 1) ?></td>
-      <td><?= number_format($r['depth_km'], 1) ?></td>
+      <td><?= e(intensity_label($r['magnitude'])) ?></td>
+      <td><?= $r['duration_sec'] === null ? '-' : (int)$r['duration_sec'] . 's' ?></td>
       <td><?= e($r['description']) ?></td>
       <td class="actions">
-        <a href="record_form.php?id=<?= (int)$r['id'] ?>" class="btn">Edit</a>
         <form method="post" onsubmit="return confirm('Delete this record?');">
           <?= csrf_field() ?>
           <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
@@ -64,6 +64,6 @@ require __DIR__ . '/includes/header.php';
     <?php endforeach; ?>
     <?php if (!$rows): ?><tr><td colspan="6">No matching records.</td></tr><?php endif; ?>
   </table>
-  <p class="small">Showing <?= count($rows) ?> record(s).</p>
+  <p class="small">Showing <?= count($rows) ?> event(s).</p>
 </div>
 <?php require __DIR__ . '/includes/footer.php'; ?>

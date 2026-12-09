@@ -1,12 +1,14 @@
 # IoT Readings API
 
-Devices send earthquake-style readings to:
+Devices send vibration readings to:
 
 ```text
 POST /api/readings.php
 ```
 
-The endpoint writes the reading into the existing `earthquakes` table, so it appears in **Earthquake Records** immediately and on the public map when latitude and longitude are included.
+The endpoint writes each reading into the existing `earthquakes` table, so it appears in **Vibration Records**, **History**, the public live monitor, and the admin dashboard. There is no real earthquake magnitude; `magnitude` carries derived **intensity** (Low / Medium / High).
+
+**Trigger rule:** send one reading only when vibration is *detected* (a `0 → 1` rising edge). Do **not** send anything while idle `0`, and do not stream every `1`. Keep `1` (vibration) and `0` (no vibration) as the sensor's raw states; the device decides when a `1` follows a `0`.
 
 ## Authentication
 
@@ -39,35 +41,34 @@ Required:
 | Field | Aliases | Notes |
 |---|---|---|
 | timestamp | `occurred_at`, `time`, `recorded_at`, `datetime` | ISO date, MySQL datetime, Unix seconds, or Unix milliseconds |
-| magnitude | `mag`, `value` | Number from 0 to 10 |
+| magnitude | `mag`, `value` | Number from 0 to 10. Vibration sensor sends derived intensity: `2` Low, `4` Medium, `6` High |
 
 Optional:
 
 | Field | Aliases | Default |
 |---|---|---|
-| sensor_id | `device_id`, `device`, `sensor` | none |
-| latitude | `lat` | null |
-| longitude | `lon`, `lng` | null |
-| depth_km | `depth` | `0` |
-| location | `place` | `IoT sensor: <sensor_id>` |
+| sensor_id | `device_id`, `device`, `sensor` | none. If it matches a **Sensor Sites** device key, the event uses that site name |
+| duration_sec | `duration` | `ALARM_HOLD_SEC` (3) |
+| location | `place` | matching site name, or `IoT reading` |
 | description | `notes`, `note` | auto-generated note |
+| latitude | `lat` | null (retained; no map) |
+| longitude | `lon`, `lng` | null (retained; no map) |
+| depth_km | `depth` | `0` (retained; not shown) |
 
-Latitude and longitude must be sent together.
+If you send latitude or longitude, send both.
 
 ## Example request
 
 ```bash
-curl -X POST http://localhost:8000/api/readings.php \
+curl -X POST https://quaketrack.tech/api/readings.php \
   -H "Authorization: Bearer YOUR_DEVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "sensor_id": "sensor-01",
+    "sensor_id": "sensor-a-01",
     "timestamp": "2026-12-02T23:30:00+08:00",
-    "magnitude": 3.2,
-    "depth_km": 5,
-    "latitude": 13.7563,
-    "longitude": 121.0583,
-    "notes": "Vibration threshold exceeded"
+    "magnitude": 4,
+    "duration_sec": 3,
+    "notes": "Vibration detected, lasted 3s"
   }'
 ```
 
@@ -104,48 +105,62 @@ WIFI_SSID
 WIFI_PASSWORD
 SERVER_URL
 API_TOKEN
-SENSOR_ID
-SENSOR_LOCATION
-LATITUDE
-LONGITUDE
+SENSOR_ID      // match Sensor Sites -> device_key, e.g. sensor-a-01
+VIBRATION_PIN  // digital output from your vibration sensor
+BUZZER_PIN     // optional sound output
 ```
 
-Also replace `readMagnitude()` with the formula for your actual sensor.
+**Production** (`quaketrack.tech`, HTTPS) is already set in `SERVER_URL`:
 
-For local testing, run:
+```cpp
+const char* SERVER_URL = "https://quaketrack.tech/api/readings.php";
+```
+
+**Clock:** the sketch syncs time via NTP (`syncClock()`); the API rejects
+timestamps older than 30 days or more than 5 minutes in the future.
+
+**Sound hold:** `HOLD_MS = 3000`. Sound (`BUZZER_PIN`) and the web alarm stay on
+for **3 seconds after the last vibration**. `ALARM_HOLD_SEC` in
+`app/config.php` is set to `3` to match.
+
+**Events:** `sendReading()` runs only on a `0 → 1` rising edge. `magnitude`
+carries derived intensity (`2` Low / `4` Medium / `6` High); `duration_sec`
+is `3`. No coordinates or depth are needed.
+
+For local testing with plain HTTP on your LAN, run:
 
 ```bat
 C:\xampp\php\php.exe -S 0.0.0.0:8000 -t public
 ```
 
-Use your PC's LAN IP in the sketch, for example:
+Set `SERVER_URL` to your PC's LAN IP, e.g.:
 
 ```cpp
 const char* SERVER_URL = "http://192.168.1.10:8000/api/readings.php";
 ```
 
-Do not use `localhost` or `127.0.0.1` in the ESP32 sketch. On the ESP32, those refer to the ESP32 itself.
-
-For HTTPS, use `WiFiClientSecure`:
+and replace `http.begin(client, SERVER_URL);` with:
 
 ```cpp
-#include <WiFiClientSecure.h>
-
-WiFiClientSecure client;
-client.setInsecure(); // local/demo only; use a real CA certificate online
-
-HTTPClient http;
+WiFiClient client;          // plain HTTP instead of WiFiClientSecure
 http.begin(client, SERVER_URL);
 ```
 
-For an online deployment, prefer a valid host certificate and `client.setCACert(...)` instead of `setInsecure()`.
+Do not use `localhost` or `127.0.0.1`. On the ESP32, those refer to the ESP32 itself.
+
+For real HTTPS deployment, replace `client.setInsecure();` with a valid root CA:
+
+```cpp
+client.setCACert(ROOT_CA);   // instead of setInsecure()
+```
 
 ## Limits
 
 - Request body limit: 16 KB
 - Timestamp must not be more than 5 minutes in the future
 - Timestamp must not be older than 30 days
-- Magnitude: 0 to 10
-- Depth: 0 to 700 km
+- Magnitude: 0 to 10 (vibration sensor uses `2`, `4`, `6`)
+- `duration_sec`: 0 to 86400
+- Depth (if sent): 0 to 700 km
 
-The endpoint does not accept arbitrary sensor values such as temperature or humidity. It expects a magnitude-like reading because it inserts into the earthquake records table.
+The endpoint does not accept arbitrary sensor values such as temperature or humidity. For a binary vibration sensor, `magnitude` carries derived intensity in a magnitude-like field because events are stored in the existing `earthquakes` table; it is **not** a calibrated earthquake magnitude.

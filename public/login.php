@@ -57,14 +57,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
   <form method="post" class="login-box">
     <?= csrf_field() ?>
     <div class="brand dark">Quake<span>Track</span></div>
-    <p>Earthquake Monitoring System - Admin Login</p>
+    <p>Vibration Monitoring System - Admin Login</p>
     <?php if ($error): ?><div class="alert error"><?= e($error) ?></div><?php endif; ?>
     <label>Username</label>
     <input type="text" name="username" required>
     <label>Password</label>
     <input type="password" name="password" required>
     <button type="submit">Log In</button>
-    <p class="small"><a href="index.php">&larr; Back to the live map</a></p>
+
   </form>
 </body>
 </html>

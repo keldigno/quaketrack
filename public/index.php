@@ -1,17 +1,22 @@
 <?php
-// index.php - PUBLIC home page: live earthquake map locked to Batangas. No login needed.
+// index.php - PUBLIC home page: live vibration monitor. No login needed.
+// Rebuilt for the vibration-sensor system: alarm status, last detection,
+// today's event count, recent events. No USGS, no map.
 require __DIR__ . '/../app/config.php';
 
-// Our own saved records that have map coordinates.
-// Records added automatically from USGS (usgs_id is filled) are already on the live layer, so skip them here.
-try {
-    $saved = $pdo->query('SELECT location, occurred_at, magnitude, depth_km, description, latitude, longitude
-                          FROM earthquakes WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND usgs_id IS NULL
-                          ORDER BY occurred_at DESC')->fetchAll();
-} catch (PDOException $e) {      // old database without the usgs_id column
-    $saved = $pdo->query('SELECT location, occurred_at, magnitude, depth_km, description, latitude, longitude
-                          FROM earthquakes WHERE latitude IS NOT NULL AND longitude IS NOT NULL
-                          ORDER BY occurred_at DESC')->fetchAll();
+$d = dashboard_data($pdo);      // first load; after that JavaScript refreshes it
+$recent = $d['recent'];
+$alarmOn = $d['alarm'] === 'on';
+$lastAge = $d['last_age_sec'];
+
+function age_text($sec) {
+    if ($sec === null) return 'No events yet';
+    if ($sec < 5) return 'Just now';
+    if ($sec < 60) return $sec . ' seconds ago';
+    $m = intdiv($sec, 60);
+    if ($m < 60) return $m . ' minute' . ($m == 1 ? '' : 's') . ' ago';
+    $h = intdiv($m, 60);
+    return $h . ' hour' . ($h == 1 ? '' : 's') . ' ago';
 }
 ?>
 <!DOCTYPE html>
@@ -19,13 +24,12 @@ try {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Batangas Live Earthquake Map | QuakeTrack</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+  <title>Live Vibration Monitor | QuakeTrack</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
   <div class="pubbar">
-    <div class="brand" style="margin:0">Quake<span>Track</span> <small>Batangas Earthquake Map</small></div>
+    <div class="brand" style="margin:0">Quake<span>Track</span> <small>Vibration Monitor</small></div>
     <div class="pubright">
       <?php if (isset($_SESSION['username'])): ?>
         <a href="dashboard.php" class="btn">Go to Dashboard</a>
@@ -36,150 +40,85 @@ try {
   </div>
 
   <div class="pubmain">
-    <div class="box">
-      <div class="filters">
-        <label style="margin:0">Show live earthquakes with magnitude at least</label>
-        <select id="minmag" style="max-width:120px">
-          <option value="2.5">2.5</option>
-          <option value="3">3.0</option>
-          <option value="4">4.0</option>
-          <option value="5">5.0</option>
-        </select>
+    <div class="cards">
+      <div class="card">
+        <small>ALARM STATUS</small>
+        <b id="alarm-status"><?= $alarmOn ? 'ON' : 'OFF' ?></b>
       </div>
-      <p class="small" id="status">Loading live data...</p>
-
-      <div id="map"></div>
-
-      <div class="legend">
-        <span><i style="background:#2a9d8f"></i> Below 3.0</span>
-        <span><i style="background:#f77f00"></i> 3.0 - 4.9</span>
-        <span><i style="background:#d62828"></i> 5.0 and above</span>
-        <span><i class="ring"></i> Thick dark border = our saved record</span>
-      </div>
+      <div class="card"><small>LAST DETECTED</small><b id="last-detected"><?= e(age_text($lastAge)) ?></b></div>
+      <div class="card"><small>EVENTS TODAY</small><b id="today"><?= (int)$d['stats']['today'] ?></b></div>
+      <div class="card"><small>TOTAL EVENTS</small><b id="total"><?= (int)$d['stats']['total'] ?></b></div>
     </div>
 
     <div class="box">
-      <h3>Latest live earthquakes (Batangas only)</h3>
+      <h3>Recent Vibration Events</h3>
       <table>
-        <tr><th>Time</th><th>Magnitude</th><th>Place</th><th>Depth</th></tr>
-        <tbody id="latest"><tr><td colspan="4">Loading...</td></tr></tbody>
+        <tr><th>Time</th><th>Site</th><th>Intensity</th><th>Duration</th></tr>
+        <tbody id="recent">
+        <?php foreach ($recent as $r): ?>
+        <tr>
+          <td><?= e($r['when']) ?></td>
+          <td><?= e($r['location']) ?></td>
+          <td><?= e($r['intensity']) ?></td>
+          <td><?= $r['duration'] === null ? '-' : (int)$r['duration'] . 's' ?></td>
+        </tr>
+        <?php endforeach; ?>
+        <?php if (!$recent): ?><tr><td colspan="4">No vibration events yet.</td></tr><?php endif; ?>
+        </tbody>
       </table>
+      <p class="small" id="status">Live updates every second.</p>
     </div>
 
-    <p class="footer">Live data: USGS Earthquake Hazards Program (updates every 5 minutes). Map: OpenStreetMap.
-      This is a school project, <b>not</b> an official warning system. For official information visit PHIVOLCS (phivolcs.dost.gov.ph).
-      Only earthquakes inside Batangas are shown. Records added by hand are fictional samples; new Batangas earthquakes are saved automatically from USGS.</p>
+    <p class="footer">
+      Sensor-driven vibration monitoring. A binary vibration sensor reports each detected shake;
+      <b>Intensity</b> (Low / Medium / High) is derived from trigger frequency, not a real earthquake magnitude.
+      This is a school project, <b>not</b> an official warning system.
+      Alarm stays on <?= (int)ALARM_HOLD_SEC ?> seconds after the last detected vibration.
+    </p>
   </div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
   <script>
-    // Saved records from our database (sent by PHP).
-    var saved = <?= json_encode($saved, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-
-    // 0. BATANGAS AREA. The outline lives in config.php (BATANGAS_AREA), so the map and the auto-import always agree.
-    var BATANGAS = <?= json_encode(BATANGAS_AREA) ?>;
-    var BATANGAS_BOX = L.latLngBounds(BATANGAS);   // smallest rectangle around the outline
-
-    // Is this point inside the Batangas outline? (ray-casting test)
-    function inBatangas(lat, lon) {
-      var inside = false;
-      for (var i = 0, j = BATANGAS.length - 1; i < BATANGAS.length; j = i++) {
-        var yi = BATANGAS[i][0], xi = BATANGAS[i][1], yj = BATANGAS[j][0], xj = BATANGAS[j][1];
-        if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
-      }
-      return inside;
-    }
-
-    // 1. Create the map and LOCK it to Batangas (cannot be dragged or zoomed out past it).
-    var map = L.map('map', {
-      maxBounds: BATANGAS_BOX.pad(0.1),
-      maxBoundsViscosity: 1.0
-    });
-    map.fitBounds(BATANGAS_BOX);
-    map.setMinZoom(map.getZoom());   // zooming out further than "all of Batangas" is not allowed
-    L.polygon(BATANGAS, {color: '#4e342e', weight: 2, dashArray: '6 6', fill: false, interactive: false}).addTo(map);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 18,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(map);
-
-    // 2. Two layers the visitor can switch on and off.
-    var liveLayer = L.layerGroup().addTo(map);
-    var savedLayer = L.layerGroup().addTo(map);
-    L.control.layers(null, {
-      'Live earthquakes (USGS)': liveLayer,
-      'Our saved records': savedLayer
-    }, {collapsed: false}).addTo(map);
-
-    // Helpers
-    function color(mag) { return mag >= 5 ? '#d62828' : (mag >= 3 ? '#f77f00' : '#2a9d8f'); }
     function esc(text) { var d = document.createElement('div'); d.textContent = text; return d.innerHTML; }
-    function circle(lat, lon, mag, border, weight) {
-      return L.circleMarker([lat, lon], {
-        radius: 4 + mag * 2, color: border, weight: weight,
-        fillColor: color(mag), fillOpacity: 0.7
+    function setText(id, value) { document.getElementById(id).textContent = value; }
+
+    function formatAge(sec) {
+      if (sec === null || sec === undefined) return 'No events yet';
+      sec = Math.max(0, parseInt(sec, 10) || 0);
+      if (sec < 5) return 'Just now';
+      if (sec < 60) return sec + ' seconds ago';
+      var m = Math.floor(sec / 60);
+      if (m < 60) return m + ' minute' + (m === 1 ? '' : 's') + ' ago';
+      var h = Math.floor(m / 60);
+      return h + ' hour' + (h === 1 ? '' : 's') + ' ago';
+    }
+
+    function render(d) {
+      var on = d.alarm === 'on';
+      var alarmEl = document.getElementById('alarm-status');
+      alarmEl.textContent = on ? 'ON' : 'OFF';
+      alarmEl.style.color = on ? '#c0392b' : '';   // red when ON
+      setText('last-detected', formatAge(d.last_age_sec));
+      setText('today', d.stats.today);
+      setText('total', d.stats.total);
+
+      var rows = '';
+      d.recent.forEach(function (r) {
+        rows += '<tr><td>' + esc(r.when) + '</td><td>' + esc(r.location) + '</td><td>' +
+                esc(r.intensity) + '</td><td>' + (r.duration === null ? '-' : esc(r.duration) + 's') + '</td></tr>';
       });
+      document.getElementById('recent').innerHTML = rows || '<tr><td colspan="4">No vibration events yet.</td></tr>';
+      setText('status', 'Updated ' + d.checked);
     }
 
-    // 3. Draw our saved records.
-    saved.forEach(function (r) {
-      if (!inBatangas(Number(r.latitude), Number(r.longitude))) return;   // Batangas only
-      var mag = Number(r.magnitude);
-      circle(Number(r.latitude), Number(r.longitude), mag, '#4e342e', 3)
-        .bindPopup('<b>' + esc(r.location) + '</b><br>Magnitude ' + mag.toFixed(1) +
-                   '<br>Depth ' + Number(r.depth_km).toFixed(1) + ' km<br>' + esc(r.occurred_at) +
-                   '<br>' + esc(r.description || '') + '<br><i>Saved record</i>')
-        .addTo(savedLayer);
-    });
-
-    // 4. Load LIVE earthquakes from USGS (last 30 days, Batangas area only).
-    function loadLive() {
-      var minMag = document.getElementById('minmag').value;
-      var start = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-      var url = 'https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time&limit=500' +
-                '&minlatitude=' + BATANGAS_BOX.getSouth() + '&maxlatitude=' + BATANGAS_BOX.getNorth() +
-                '&minlongitude=' + BATANGAS_BOX.getWest() + '&maxlongitude=' + BATANGAS_BOX.getEast() +
-                '&minmagnitude=' + minMag + '&starttime=' + start;
-
-      fetch(url)
+    function refresh() {
+      fetch('live_status.php', {credentials: 'same-origin'})
         .then(function (res) { if (!res.ok) throw new Error('bad response'); return res.json(); })
-        .then(function (data) {
-          liveLayer.clearLayers();
-          var rows = '', count = 0, strongest = 0;
-
-          data.features.forEach(function (f) {
-            var p = f.properties, c = f.geometry.coordinates;      // c = [longitude, latitude, depth]
-            if (p.mag === null) return;
-            if (!inBatangas(c[1], c[0])) return;                    // inside the box but outside Batangas (Cavite, Mindoro...)
-            count++;
-            if (p.mag > strongest) strongest = p.mag;
-            var when = new Date(p.time).toLocaleString('en-PH');
-
-            circle(c[1], c[0], p.mag, '#ffffff', 1)
-              .bindPopup('<b>' + esc(p.place) + '</b><br>Magnitude ' + p.mag.toFixed(1) +
-                         '<br>Depth ' + c[2].toFixed(1) + ' km<br>' + esc(when))
-              .addTo(liveLayer);
-
-            if (count <= 10) {
-              rows += '<tr><td>' + esc(when) + '</td><td>' + p.mag.toFixed(1) + '</td><td>' +
-                      esc(p.place) + '</td><td>' + c[2].toFixed(1) + ' km</td></tr>';
-            }
-          });
-
-          fetch('sync.php').catch(function () {});   // quietly auto-add new earthquakes to the database (server limits it to once per 5 min)
-          document.getElementById('latest').innerHTML = rows || '<tr><td colspan="4">No earthquakes found in Batangas.</td></tr>';
-          document.getElementById('status').textContent = count + ' live earthquakes in Batangas in the last 30 days' +
-            (count ? ' | Strongest: M ' + strongest.toFixed(1) : '') +
-            ' | Updated ' + new Date().toLocaleTimeString('en-PH');
-        })
-        .catch(function () {
-          document.getElementById('status').textContent = 'Could not load live data. Please check your internet connection.';
-        });
+        .then(render)
+        .catch(function () { setText('status', 'Connection problem. Trying again soon...'); });
     }
 
-    loadLive();                                              // load now
-    setInterval(loadLive, 5 * 60 * 1000);                    // and again every 5 minutes
-    document.getElementById('minmag').onchange = loadLive;   // reload when the filter changes
+    refresh();                          // right away
+    setInterval(refresh, 1000);         // then every second (must stay <= ALARM_HOLD_SEC)
   </script>
 </body>
 </html>

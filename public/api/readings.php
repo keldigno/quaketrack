@@ -1,6 +1,7 @@
 <?php
 // IoT readings endpoint. Devices send POST requests with a bearer token.
-// The payload is converted into an earthquake row so it appears in Records and on the map.
+// The payload is converted into a vibration event row so it appears in Records and History.
+// Resolves sensor_id to a site name via the sites table.
 require __DIR__ . '/../../app/config.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -87,6 +88,7 @@ if ($timestamp < $now - 30 * 86400) {
 
 $magnitude = input_value($data, ['magnitude', 'mag', 'value']);
 $depth = input_value($data, ['depth_km', 'depth'], 0);
+$duration = input_value($data, ['duration_sec', 'duration'], ALARM_HOLD_SEC);
 $latitude = input_value($data, ['latitude', 'lat']);
 $longitude = input_value($data, ['longitude', 'lon', 'lng']);
 
@@ -95,6 +97,9 @@ if (!is_numeric($magnitude) || (float)$magnitude < 0 || (float)$magnitude > 10) 
 }
 if (!is_numeric($depth) || (float)$depth < 0 || (float)$depth > 700) {
     api_reply(422, ['ok' => false, 'error' => 'Depth must be between 0 and 700 km.']);
+}
+if (!is_numeric($duration) || (float)$duration < 0 || (float)$duration > 86400) {
+    api_reply(422, ['ok' => false, 'error' => 'Duration must be between 0 and 86400 seconds.']);
 }
 if ($latitude !== null && (!is_numeric($latitude) || (float)$latitude < -90 || (float)$latitude > 90)) {
     api_reply(422, ['ok' => false, 'error' => 'Latitude must be between -90 and 90.']);
@@ -107,25 +112,41 @@ if (($latitude === null) !== ($longitude === null)) {
 }
 
 $device = trim((string)input_value($data, ['sensor_id', 'device_id', 'device', 'sensor'], ''));
+
+// Resolve site: look up device_key in the sites table.
+$siteId = null;
+$siteName = null;
+if ($device !== '') {
+    $siteStmt = $pdo->prepare('SELECT id, name FROM sites WHERE device_key = ?');
+    $siteStmt->execute([$device]);
+    $siteRow = $siteStmt->fetch();
+    if ($siteRow) {
+        $siteId = (int)$siteRow['id'];
+        $siteName = $siteRow['name'];
+    }
+}
+
 $location = trim((string)input_value($data, ['location', 'place'], ''));
 if ($location === '') {
-    $location = $device !== '' ? 'IoT sensor: ' . $device : 'IoT reading';
+    $location = $siteName !== null ? $siteName : ($device !== '' ? 'IoT sensor: ' . $device : 'IoT reading');
 }
 
 $notes = trim((string)input_value($data, ['description', 'notes', 'note'], ''));
 if ($notes === '') {
-    $notes = 'Received from ' . ($device !== '' ? 'IoT sensor ' . $device : 'an IoT device');
+    $notes = 'Vibration detected from ' . ($device !== '' ? 'sensor ' . $device : 'an IoT device');
 }
 
 try {
     $stmt = $pdo->prepare('INSERT INTO earthquakes
-        (location, occurred_at, magnitude, depth_km, description, latitude, longitude)
-        VALUES (?, ?, ?, ?, ?, ?, ?)');
+        (location, occurred_at, magnitude, depth_km, duration_sec, site_id, description, latitude, longitude)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     $stmt->execute([
         substr($location, 0, 150),
         date('Y-m-d H:i:s', $timestamp),
         round((float)$magnitude, 1),
         round((float)$depth, 1),
+        $duration === null ? null : (int)$duration,
+        $siteId,
         substr($notes, 0, 300),
         $latitude === null ? null : round((float)$latitude, 6),
         $longitude === null ? null : round((float)$longitude, 6),

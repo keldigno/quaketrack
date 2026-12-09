@@ -1,55 +1,83 @@
 /*
-  QuakeTrack ESP32 IoT sender
+  QuakeTrack ESP32 - Binary Vibration Sensor sender
 
-  Sends earthquake-style readings to:
-    POST /api/readings.php
+  Sends vibration events to:
+    POST /api/readings.php   (https://quaketrack.tech/api/readings.php)
+
+  Hardware:
+    - Vibration sensor output  -> VIBRATION_PIN
+    - Buzzer output            -> BUZZER_PIN    (optional; stays on 3 s after last vibration)
+    - Sensor polarity          -> VIBRATION_ACTIVE_LOW (true if sensor outputs LOW when vibration)
 
   Required edits:
     1. WIFI_SSID and WIFI_PASSWORD
     2. SERVER_URL
     3. API_TOKEN
-    4. SENSOR_ID, SENSOR_LOCATION, LATITUDE, LONGITUDE
-    5. readMagnitude() so it matches your actual sensor
+    4. SENSOR_ID      (must match a Sensor Sites "device key", e.g. sensor-a-01)
+    5. VIBRATION_PIN / BUZZER_PIN for your wiring
 
-  For local testing, run the app with:
+  Behavior:
+    - A reading is sent ONLY on a 0 -> 1 rising edge (a newly detected vibration).
+    - Quiet 0 readings are NOT sent.
+    - A vibration event = one detection burst; the alarm holds for HOLD_MS (3 s)
+      after the last vibration. Sound + web alarm stay on during the hold.
+    - Intensity (sent in `magnitude` as 2 Low / 4 Medium / 6 High) is derived
+      from how many rising-edge triggers happened in INTENSITY_WINDOW_MS.
+    - `duration_sec` reports the alarm hold time (3 s).
+
+  Local testing (plain HTTP on your LAN instead of quaketrack.tech):
     C:\xampp\php\php.exe -S 0.0.0.0:8000 -t public
-
-  Then use your PC's LAN IP in SERVER_URL, for example:
-    http://192.168.1.10:8000/api/readings.php
-
-  The ESP32 cannot use "localhost" or "127.0.0.1" because those mean
-  the ESP32 itself, not your computer.
+    SERVER_URL = "http://192.168.1.10:8000/api/readings.php"
+    and change `http.begin(client, SERVER_URL);` to use a plain WiFiClient:
+      WiFiClient client; http.begin(client, SERVER_URL);
 */
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <time.h>
 
 const char* WIFI_SSID     = "YOUR_WIFI_NAME";
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
-// Local PHP built-in server example:
-const char* SERVER_URL = "http://192.168.1.10:8000/api/readings.php";
+// Production (quaketrack.tech domain, HTTPS):
+const char* SERVER_URL = "https://quaketrack.tech/api/readings.php";
 
-// For online HTTPS, change SERVER_URL to https://yourdomain.com/api/readings.php
-// and use WiFiClientSecure as described in the notes below.
+const char* API_TOKEN  = "PASTE_DEVICE_TOKEN_HERE";
+const char* SENSOR_ID  = "sensor-a-01";   // must match Sensor Sites -> device_key
 
-const char* API_TOKEN = "PASTE_DEVICE_TOKEN_HERE";
+const int VIBRATION_PIN = 26;             // digital vibration sensor output
+const int BUZZER_PIN    = 14;             // buzzer / sound output (optional)
 
-const char* SENSOR_ID       = "esp32-01";
-const char* SENSOR_LOCATION = "Batangas City";
-const float LATITUDE        = 13.7563;
-const float LONGITUDE       = 121.0583;
-const float DEPTH_KM        = 0.0;
+// Sensor polarity: true if output is LOW when vibration / idle HIGH (e.g. SW-420);
+// false if output is HIGH when vibration / idle LOW.
+const bool VIBRATION_ACTIVE_LOW = true;
 
-const unsigned long SEND_INTERVAL_MS = 10000; // 10 seconds
-unsigned long lastSendAt = 0;
+const unsigned long HOLD_MS           = 3000;   // keep sound on 3 s after last vibration
+const unsigned long INTENSITY_WINDOW_MS = 2000; // window used to derive intensity
+const unsigned long POLL_MS           = 20;     // how often we read the sensor
+
+const float MAG_LOW    = 2.0;   // Low    - one trigger in a short window
+const float MAG_MEDIUM = 4.0;   // Medium - a few triggers in a short window
+const float MAG_HIGH   = 6.0;   // High   - several triggers in a short window
+
+unsigned long lastVibrationAt = 0;   // millis() of the most recent detected vibration
+bool vibrationSeen = false;
+bool wasVibrating  = false;          // sensor level on the previous poll
+bool soundOn       = false;
+
+// Recent rising-edge times (millis) for intensity classification.
+unsigned long triggerTimes[8];
+int triggerCount = 0;
 
 void setup() {
   Serial.begin(115200);
   delay(1000);
 
-  analogReadResolution(12); // 0-4095 on ESP32
+  // Pull-up helps active-low sensors read idle HIGH if a wire is disconnected.
+  pinMode(VIBRATION_PIN, VIBRATION_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
 
   Serial.println();
   Serial.print("Connecting to Wi-Fi");
@@ -69,18 +97,54 @@ void setup() {
 }
 
 void loop() {
-  if (millis() - lastSendAt >= SEND_INTERVAL_MS) {
-    lastSendAt = millis();
+  unsigned long now = millis();
 
-    if (WiFi.status() != WL_CONNECTED) {
-      Serial.println("Wi-Fi disconnected. Reconnecting...");
-      WiFi.reconnect();
-      delay(2000);
-      return;
+  bool vibration = readVibration();      // 1 = vibration detected, 0 = none
+
+  if (vibration) {
+    lastVibrationAt = now;               // remember when the last vibration happened
+    vibrationSeen = true;
+
+    if (!wasVibrating) {                 // 0 -> 1 rising edge only
+      float intensity = readIntensity(now);
+      Serial.println("Vibration event detected! Sending...");
+      sendReading(intensity);
     }
-
-    sendReading();
   }
+
+  // Keep sound ON while vibration is happening and for HOLD_MS after the last vibration.
+  now = millis();   // re-evaluate after a possible blocking POST
+  bool holdActive = vibrationSeen && (now - lastVibrationAt) < HOLD_MS;
+  bool shouldSound = vibration || holdActive;
+  if (shouldSound != soundOn) {
+    soundOn = shouldSound;
+    digitalWrite(BUZZER_PIN, soundOn ? HIGH : LOW);
+  }
+
+  wasVibrating = vibration;
+  delay(POLL_MS);
+}
+
+bool readVibration() {
+  // Polarity handling for active-low (vibration pulls output LOW) vs active-high sensors.
+  int level = digitalRead(VIBRATION_PIN);
+  return VIBRATION_ACTIVE_LOW ? (level == LOW) : (level == HIGH);
+}
+
+float readIntensity(unsigned long now) {
+  // Drop triggers older than INTENSITY_WINDOW_MS, then add this one.
+  int writeIndex = 0;
+  for (int i = 0; i < triggerCount; i++) {
+    if (now - triggerTimes[i] <= INTENSITY_WINDOW_MS) {
+      triggerTimes[writeIndex++] = triggerTimes[i];
+    }
+  }
+  triggerCount = writeIndex;
+  if (triggerCount < 8) triggerTimes[triggerCount++] = now;
+
+  if (triggerCount >= 3) return MAG_HIGH;    // sustained shaking
+  if (triggerCount >= 2) return MAG_MEDIUM;  // several knocks in a row
+  return MAG_LOW;                            // single knock / bump
 }
 
 void syncClock() {
@@ -103,36 +167,26 @@ void syncClock() {
   Serial.println((unsigned long)now);
 }
 
-float readMagnitude() {
-  // Replace this with your actual sensor calculation.
-  // This example maps an analog vibration sensor on GPIO 34 to 0-10.
-  // It is only a placeholder, not a calibrated earthquake magnitude.
-  int raw = analogRead(34);
-  float value = (raw / 4095.0) * 10.0;
-  return value;
-}
-
-void sendReading() {
-  float magnitude = readMagnitude();
+void sendReading(float intensity) {
   unsigned long timestamp = (unsigned long)time(nullptr);
+  unsigned long durationSec = HOLD_MS / 1000UL;
 
   String payload = "{";
   payload += "\"sensor_id\":\"" + String(SENSOR_ID) + "\",";
   payload += "\"timestamp\":" + String(timestamp) + ",";
-  payload += "\"magnitude\":" + String(magnitude, 2) + ",";
-  payload += "\"depth_km\":" + String(DEPTH_KM, 1) + ",";
-  payload += "\"latitude\":" + String(LATITUDE, 6) + ",";
-  payload += "\"longitude\":" + String(LONGITUDE, 6) + ",";
-  payload += "\"location\":\"" + String(SENSOR_LOCATION) + "\",";
-  payload += "\"notes\":\"ESP32 IoT reading\"";
+  payload += "\"magnitude\":" + String(intensity, 1) + ",";
+  payload += "\"duration_sec\":" + String(durationSec) + ",";
+  payload += "\"notes\":\"Vibration detected from ESP32 sensor " + String(SENSOR_ID) + "\"";
   payload += "}";
 
-  Serial.println();
-  Serial.print("Sending: ");
+  Serial.println("Sending:");
   Serial.println(payload);
 
+  WiFiClientSecure client;
+  client.setInsecure();   // demo only. For production use client.setCACert(ROOT_CA) for your cert.
+
   HTTPClient http;
-  http.begin(SERVER_URL);
+  http.begin(client, SERVER_URL);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Authorization", String("Bearer ") + API_TOKEN);
   http.setTimeout(15000);
