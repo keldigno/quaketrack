@@ -61,29 +61,28 @@ if (!$data) {
     api_reply(400, ['ok' => false, 'error' => 'No data received.']);
 }
 
-// Accept ISO timestamps, MySQL datetimes, or Unix time in seconds/milliseconds.
+// Timestamp is OPTIONAL. Use the device-supplied time when it is sane;
+// otherwise (missing, unparseable, or outside the accepted window)
+// stamp the event with server receipt time. Events are never rejected for clock issues.
 $rawTime = input_value($data, ['occurred_at', 'timestamp', 'time', 'recorded_at', 'datetime']);
-if ($rawTime === null) {
-    api_reply(422, ['ok' => false, 'error' => 'Timestamp is required.']);
-}
-if (is_numeric($rawTime)) {
-    $timestamp = (int)$rawTime;
-    if ($timestamp > 20000000000) {
-        $timestamp = (int)($timestamp / 1000);
+$timestamp = null;
+if ($rawTime !== null) {
+    if (is_numeric($rawTime)) {
+        $timestamp = (int)$rawTime;
+        if ($timestamp > 20000000000) {
+            $timestamp = (int)($timestamp / 1000);   // Unix milliseconds
+        }
+    } else {
+        $parsed = strtotime((string)$rawTime);
+        $timestamp = $parsed === false ? null : $parsed;
     }
-} else {
-    $timestamp = strtotime((string)$rawTime);
-}
-if ($timestamp === false) {
-    api_reply(422, ['ok' => false, 'error' => 'Invalid timestamp.']);
 }
 
 $now = time();
-if ($timestamp > $now + 300) {
-    api_reply(422, ['ok' => false, 'error' => 'Timestamp is too far in the future.']);
-}
-if ($timestamp < $now - 30 * 86400) {
-    api_reply(422, ['ok' => false, 'error' => 'Timestamp is older than 30 days.']);
+$timeSource = 'device';
+if ($timestamp === null || $timestamp > $now + 300 || $timestamp < $now - 30 * 86400) {
+    $timestamp = $now;
+    $timeSource = 'server';
 }
 
 $magnitude = input_value($data, ['magnitude', 'mag', 'value']);
@@ -160,4 +159,5 @@ api_reply(201, [
     'ok' => true,
     'id' => (int)$pdo->lastInsertId(),
     'received_at' => date('Y-m-d H:i:s'),
+    'time_source' => $timeSource,   // 'device' = device-supplied time; 'server' = stamped on receipt
 ]);

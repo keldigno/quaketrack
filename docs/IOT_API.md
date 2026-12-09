@@ -40,13 +40,13 @@ Required:
 
 | Field | Aliases | Notes |
 |---|---|---|
-| timestamp | `occurred_at`, `time`, `recorded_at`, `datetime` | ISO date, MySQL datetime, Unix seconds, or Unix milliseconds |
 | magnitude | `mag`, `value` | Number from 0 to 10. Vibration sensor sends derived intensity: `2` Low, `4` Medium, `6` High |
 
 Optional:
 
 | Field | Aliases | Default |
 |---|---|---|
+| timestamp | `occurred_at`, `time`, `recorded_at`, `datetime` | Server receipt time. ISO date, MySQL datetime, Unix seconds, or Unix milliseconds. A missing, unparseable, too-old, too-new, or otherwise invalid value is replaced with server receipt time |
 | sensor_id | `device_id`, `device`, `sensor` | none. If it matches a **Sensor Sites** device key, the event uses that site name |
 | duration_sec | `duration` | `ALARM_HOLD_SEC` (3) |
 | location | `place` | matching site name, or `IoT reading` |
@@ -78,9 +78,13 @@ Successful response:
 {
   "ok": true,
   "id": 123,
-  "received_at": "2026-12-02 23:30:01"
+  "received_at": "2026-12-02 23:30:01",
+  "time_source": "device"
 }
 ```
+
+`time_source` is `"device"` when your device timestamp was accepted, `"server"` when
+the server stamped event time on receipt.
 
 Failed response examples:
 
@@ -116,8 +120,11 @@ BUZZER_PIN     // optional sound output
 const char* SERVER_URL = "https://quaketrack.tech/api/readings.php";
 ```
 
-**Clock:** the sketch syncs time via NTP (`syncClock()`); the API rejects
-timestamps older than 30 days or more than 5 minutes in the future.
+**Clock:** the sketch syncs time via NTP (`syncClock()`); it retries in stages
+(name servers, then NTP by IP) and prints DNS / router diagnostics. Timestamps are
+**optional**: with a valid clock the event sends device time; otherwise it sends
+no timestamp and the server stamps event time on receipt. The response's
+`time_source` shows which happened. Events are no longer dropped for a clock problem.
 
 **Sound hold:** `HOLD_MS = 3000`. Sound (`BUZZER_PIN`) and the web alarm stay on
 for **3 seconds after the last vibration**. `ALARM_HOLD_SEC` in
@@ -157,8 +164,9 @@ client.setCACert(ROOT_CA);   // instead of setInsecure()
 ## Limits
 
 - Request body limit: 16 KB
-- Timestamp must not be more than 5 minutes in the future
-- Timestamp must not be older than 30 days
+- Timestamp, when supplied, must not be more than 5 minutes in the future
+- Timestamp, when supplied, must not be older than 30 days
+  (values outside the accepted window are replaced with server receipt time, not rejected)
 - Magnitude: 0 to 10 (vibration sensor uses `2`, `4`, `6`)
 - `duration_sec`: 0 to 86400
 - Depth (if sent): 0 to 700 km

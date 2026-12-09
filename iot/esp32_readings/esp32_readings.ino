@@ -101,6 +101,12 @@ void setup() {
   Serial.println();
   Serial.print("Connected. ESP32 IP: ");
   Serial.println(WiFi.localIP());
+  Serial.print("Gateway: "); Serial.println(WiFi.gatewayIP());
+  Serial.print("DNS[0]: "); Serial.println(WiFi.dnsIP(0));
+  Serial.print("DNS[1]: "); Serial.println(WiFi.dnsIP(1));
+  printHostLookup("DNS lookup", "pool.ntp.org");
+  String api = apiHost();
+  printHostLookup("DNS lookup", api.c_str());
 
   syncClock();
 }
@@ -165,43 +171,79 @@ float readIntensity(unsigned long now) {
   return MAG_LOW;                            // single knock / bump
 }
 
-bool syncClock() {
-  // UTC+8 for Philippine time. time(nullptr) still returns a UTC epoch value.
-  configTime(8 * 3600, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
+// Print router + DNS info and whether a hostname can actually be resolved.
+void printHostLookup(const char* label, const char* host) {
+  IPAddress ip;
+  Serial.print(label); Serial.print(" "); Serial.print(host); Serial.print(": ");
+  if (WiFi.hostByName(host, ip)) Serial.println(ip); else Serial.println("FAILED");
+}
 
-  Serial.print("Waiting for NTP time");
+// Extract just the hostname from SERVER_URL for a DNS diagnostic.
+String apiHost() {
+  String url = SERVER_URL;
+  int scheme = url.indexOf("://");
+  if (scheme >= 0) url = url.substring(scheme + 3);
+  int slash = url.indexOf('/');
+  if (slash >= 0) url = url.substring(0, slash);
+  int colon = url.indexOf(':');
+  if (colon >= 0) url = url.substring(0, colon);
+  return url;
+}
+
+// One NTP attempt stage. Re-arms SNTP every 15 s; returns true once the clock is valid.
+bool tryClockStage(const char* server1, const char* server2, const char* server3,
+                   unsigned long budgetMs, const char* label) {
+  Serial.println(label);
+  configTime(8 * 3600, 0, server1, server2, server3);
+  unsigned long start = millis();
+  unsigned long lastRearm = millis();
   time_t now = time(nullptr);
-  int tries = 0;
 
-  while (now < 100000 && tries < 30) {
+  while (now < 100000 && (millis() - start) < budgetMs) {
     delay(1000);
     Serial.print(".");
+    if (millis() - lastRearm >= 15000) {
+      Serial.println();
+      Serial.println("Re-arming NTP...");
+      configTime(8 * 3600, 0, server1, server2, server3);
+      lastRearm = millis();
+    }
     now = time(nullptr);
-    tries++;
+  }
+  return now > 100000;
+}
+
+bool syncClock() {
+  // UTC+8 for Philippine time. time(nullptr) still returns a UTC epoch value.
+  Serial.println("Waiting for NTP time...");
+
+  bool ready = tryClockStage("pool.ntp.org", "time.nist.gov", "time.google.com",
+                             45000, "Stage 1: NTP by name");
+
+  if (!ready) {
+    // Stage 2: NTP servers by IP - still NTP, but does not depend on DNS.
+    ready = tryClockStage("162.159.200.123", "162.159.200.1", "129.6.15.28",
+                          30000, "Stage 2: NTP by IP (DNS-independent)");
   }
 
-  bool ready = now > 100000;
   Serial.println();
   Serial.print("Unix time: ");
-  Serial.println((unsigned long)now);
+  Serial.println((unsigned long)time(nullptr));
   Serial.print("Clock ready: ");
-  Serial.println(ready ? "yes" : "NO - invalid events will not be sent");
+  Serial.println(ready ? "yes" : "NO - server will timestamp events");
   return ready;
 }
 
 void sendReading(float intensity) {
   unsigned long timestamp = (unsigned long)time(nullptr);
   unsigned long durationSec = HOLD_MS / 1000UL;
+  bool clockValid = timestamp >= 100000UL;
 
-  // Never send an event with an invalid clock; the server would reject it.
-  if (timestamp < 100000UL) {
-    Serial.println("Clock not synced yet - event not sent.");
-    return;
-  }
-
+  // Timestamp is optional. With a valid NTP clock we send device time;
+  // otherwise the server stamps event time on receipt. The event is never dropped.
   String payload = "{";
   payload += "\"sensor_id\":\"" + String(SENSOR_ID) + "\",";
-  payload += "\"timestamp\":" + String(timestamp) + ",";
+  if (clockValid) payload += "\"timestamp\":" + String(timestamp) + ",";
   payload += "\"magnitude\":" + String(intensity, 1) + ",";
   payload += "\"duration_sec\":" + String(durationSec) + ",";
   payload += "\"notes\":\"Vibration detected from ESP32 sensor " + String(SENSOR_ID) + "\"";
@@ -209,6 +251,8 @@ void sendReading(float intensity) {
 
   Serial.println("Sending:");
   Serial.println(payload);
+  Serial.print("Timestamp: ");
+  Serial.println(clockValid ? "device" : "server-assigned");
 
   WiFiClientSecure client;
   client.setInsecure();   // demo only. For production use client.setCACert(ROOT_CA) for your cert.
@@ -244,6 +288,10 @@ void sendReading(float intensity) {
   Serial.println(response);
 
   if (status < 0) {
+    // Can this device resolve the API hostname at all?
+    String host = apiHost();
+    printHostLookup("DNS recheck", host.c_str());
+
     char tlsError[128];
     tlsError[0] = '\0';
     int tlsCode = client.lastError(tlsError, sizeof(tlsError));
