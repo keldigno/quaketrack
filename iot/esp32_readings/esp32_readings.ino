@@ -165,9 +165,9 @@ float readIntensity(unsigned long now) {
   return MAG_LOW;                            // single knock / bump
 }
 
-void syncClock() {
+bool syncClock() {
   // UTC+8 for Philippine time. time(nullptr) still returns a UTC epoch value.
-  configTime(8 * 3600, 0, "pool.ntp.org", "time.nist.gov");
+  configTime(8 * 3600, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
 
   Serial.print("Waiting for NTP time");
   time_t now = time(nullptr);
@@ -180,14 +180,24 @@ void syncClock() {
     tries++;
   }
 
+  bool ready = now > 100000;
   Serial.println();
   Serial.print("Unix time: ");
   Serial.println((unsigned long)now);
+  Serial.print("Clock ready: ");
+  Serial.println(ready ? "yes" : "NO - invalid events will not be sent");
+  return ready;
 }
 
 void sendReading(float intensity) {
   unsigned long timestamp = (unsigned long)time(nullptr);
   unsigned long durationSec = HOLD_MS / 1000UL;
+
+  // Never send an event with an invalid clock; the server would reject it.
+  if (timestamp < 100000UL) {
+    Serial.println("Clock not synced yet - event not sent.");
+    return;
+  }
 
   String payload = "{";
   payload += "\"sensor_id\":\"" + String(SENSOR_ID) + "\",";
@@ -204,7 +214,21 @@ void sendReading(float intensity) {
   client.setInsecure();   // demo only. For production use client.setCACert(ROOT_CA) for your cert.
 
   HTTPClient http;
-  http.begin(client, SERVER_URL);
+  Serial.print("POST to: ");
+  Serial.println(SERVER_URL);
+  Serial.print("WiFi connected: ");
+  Serial.println(WiFi.status() == WL_CONNECTED ? "yes" : "no");
+  Serial.print("WiFi RSSI: ");
+  Serial.println(WiFi.RSSI());
+
+  bool httpBeginOk = http.begin(client, SERVER_URL);
+  Serial.print("HTTP begin: ");
+  Serial.println(httpBeginOk ? "ok" : "FAILED");
+  if (!httpBeginOk) {
+    http.end();
+    return;
+  }
+
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Authorization", String("Bearer ") + API_TOKEN);
   http.setTimeout(15000);
@@ -214,8 +238,20 @@ void sendReading(float intensity) {
 
   Serial.print("HTTP status: ");
   Serial.println(status);
+  Serial.print("HTTP error: ");
+  Serial.println(http.errorToString(status));
   Serial.print("Response: ");
   Serial.println(response);
+
+  if (status < 0) {
+    char tlsError[128];
+    tlsError[0] = '\0';
+    int tlsCode = client.lastError(tlsError, sizeof(tlsError));
+    Serial.print("TLS last error: ");
+    Serial.print(tlsCode);
+    Serial.print(" ");
+    Serial.println(tlsError);
+  }
 
   http.end();
 }
