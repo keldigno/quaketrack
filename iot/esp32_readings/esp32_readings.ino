@@ -53,6 +53,9 @@ const int BUZZER_PIN    = 14;             // buzzer / sound output (optional)
 // false if output is HIGH when vibration / idle LOW.
 const bool VIBRATION_ACTIVE_LOW = true;
 
+// Buzzer polarity: true if buzzer sounds when input is LOW; false if it sounds when input is HIGH.
+const bool BUZZER_ACTIVE_LOW = false;
+
 const unsigned long HOLD_MS           = 3000;   // keep sound on 3 s after last vibration
 const unsigned long INTENSITY_WINDOW_MS = 2000; // window used to derive intensity
 const unsigned long POLL_MS           = 20;     // how often we read the sensor
@@ -70,6 +73,12 @@ bool soundOn       = false;
 unsigned long triggerTimes[8];
 int triggerCount = 0;
 
+// Drive an active-high or active-low buzzer correctly.
+void setBuzzer(bool on) {
+  bool outputHigh = BUZZER_ACTIVE_LOW ? !on : on;
+  digitalWrite(BUZZER_PIN, outputHigh ? HIGH : LOW);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
@@ -77,7 +86,7 @@ void setup() {
   // Pull-up helps active-low sensors read idle HIGH if a wire is disconnected.
   pinMode(VIBRATION_PIN, VIBRATION_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
   pinMode(BUZZER_PIN, OUTPUT);
-  digitalWrite(BUZZER_PIN, LOW);
+  setBuzzer(false);
 
   Serial.println();
   Serial.print("Connecting to Wi-Fi");
@@ -100,25 +109,25 @@ void loop() {
   unsigned long now = millis();
 
   bool vibration = readVibration();      // 1 = vibration detected, 0 = none
+  bool risingEdge = vibration && !wasVibrating;   // 0 -> 1 rising edge only
 
   if (vibration) {
     lastVibrationAt = now;               // remember when the last vibration happened
     vibrationSeen = true;
-
-    if (!wasVibrating) {                 // 0 -> 1 rising edge only
-      float intensity = readIntensity(now);
-      Serial.println("Vibration event detected! Sending...");
-      sendReading(intensity);
-    }
   }
 
   // Keep sound ON while vibration is happening and for HOLD_MS after the last vibration.
-  now = millis();   // re-evaluate after a possible blocking POST
   bool holdActive = vibrationSeen && (now - lastVibrationAt) < HOLD_MS;
   bool shouldSound = vibration || holdActive;
   if (shouldSound != soundOn) {
     soundOn = shouldSound;
-    digitalWrite(BUZZER_PIN, soundOn ? HIGH : LOW);
+    setBuzzer(soundOn);                  // sound BEFORE any blocking HTTPS send
+  }
+
+  if (risingEdge) {
+    float intensity = readIntensity(now);
+    Serial.println("Vibration event detected! Sending...");
+    sendReading(intensity);              // can block; buzzer hold keeps sounding
   }
 
   wasVibrating = vibration;
@@ -128,6 +137,15 @@ void loop() {
 bool readVibration() {
   // Polarity handling for active-low (vibration pulls output LOW) vs active-high sensors.
   int level = digitalRead(VIBRATION_PIN);
+
+  // Serial diagnostic: print whenever the raw pin changes; idle vs tapped tells you polarity.
+  static int lastRawLevel = -1;
+  if (level != lastRawLevel) {
+    Serial.print("Vibration pin raw level: ");
+    Serial.println(level == LOW ? "LOW" : "HIGH");
+    lastRawLevel = level;
+  }
+
   return VIBRATION_ACTIVE_LOW ? (level == LOW) : (level == HIGH);
 }
 
