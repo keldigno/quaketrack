@@ -12,27 +12,36 @@ The endpoint writes each reading into the existing `earthquakes` table, so it ap
 
 ## Authentication
 
-Send the device token in either header:
+Each sensor site has its **own device token**. Tokens are created on the
+**Sensor Sites** admin page (`sites.php`) and shown **once** — copy it then.
+The server stores only a bcrypt hash, so the token cannot be displayed again later.
+
+Send the token in this header:
 
 ```http
-Authorization: Bearer YOUR_DEVICE_TOKEN
+X-Device-Token: YOUR_DEVICE_TOKEN
 ```
 
-or:
+`X-API-Key: YOUR_DEVICE_TOKEN` and `Authorization: Bearer YOUR_DEVICE_TOKEN`
+are also accepted.
 
-```http
-X-API-Key: YOUR_DEVICE_TOKEN
-```
+The request body's `sensor_id` must match the **Device key** of the site that
+owns the token. If the site is disabled or the token does not match, the request
+is rejected.
 
-The token itself is not stored in the database. `app/config.php` stores only its SHA-256 hash in `IOT_API_KEY_HASH`.
+To replace a token, open **Sensor Sites** and click **Regenerate**. The old token
+stops working immediately. **Revoke** disables the current token until you
+generate a new one.
 
-To change the token, generate a new one and replace the hash:
+## Add a device
 
-```bat
-C:\xampp\php\php.exe -r "echo hash('sha256', 'YOUR_NEW_TOKEN');"
-```
-
-Then update `IOT_API_KEY_HASH` in `app/config.php`.
+1. Open **Sensor Sites** in the admin area and fill in the site name.
+2. Leave **Device key** empty to have one generated, or enter your own
+   (for example `sensor-a-01`) and use the same value for `DEVICE_KEY` in the sketch.
+3. Click **Add Site**. The device token is shown once — paste it into the sketch
+   as `API_TOKEN`.
+4. Watch the **Last seen** column: it updates when the server accepts a reading,
+   so "Never" means the device has not reached the API yet.
 
 ## Accepted JSON fields
 
@@ -41,16 +50,16 @@ Required:
 | Field | Aliases | Notes |
 |---|---|---|
 | magnitude | `mag`, `value` | Number from 0 to 10. Vibration sensor sends derived intensity: `2` Low, `4` Medium, `6` High |
+| sensor_id | `device_id`, `device`, `sensor` | **Required.** Must match a Sensor Sites device key. The site's token is checked against it |
 
 Optional:
 
 | Field | Aliases | Default |
 |---|---|---|
 | timestamp | `occurred_at`, `time`, `recorded_at`, `datetime` | Server receipt time. ISO date, MySQL datetime, Unix seconds, or Unix milliseconds. A missing, unparseable, too-old, too-new, or otherwise invalid value is replaced with server receipt time |
-| sensor_id | `device_id`, `device`, `sensor` | none. If it matches a **Sensor Sites** device key, the event uses that site name |
 | duration_sec | `duration` | `ALARM_HOLD_SEC` (3) |
-| location | `place` | matching site name, or `IoT reading` |
-| description | `notes`, `note` | auto-generated note |
+| location | `place` | the matched site's name |
+| description | `notes`, `note` | auto-generated note with the device key |
 | latitude | `lat` | null (retained; no map) |
 | longitude | `lon`, `lng` | null (retained; no map) |
 | depth_km | `depth` | `0` (retained; not shown) |
@@ -61,7 +70,7 @@ If you send latitude or longitude, send both.
 
 ```bash
 curl -X POST https://quaketrack.tech/api/readings.php \
-  -H "Authorization: Bearer YOUR_DEVICE_TOKEN" \
+  -H "X-Device-Token: YOUR_DEVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "sensor_id": "sensor-a-01",
@@ -78,6 +87,7 @@ Successful response:
 {
   "ok": true,
   "id": 123,
+  "site": "Sensor Site A",
   "received_at": "2026-12-02 23:30:01",
   "time_source": "device"
 }
@@ -89,9 +99,12 @@ the server stamped event time on receipt.
 Failed response examples:
 
 ```json
-{"ok":false,"error":"Invalid API key."}
+{"ok":false,"error":"Invalid device token."}
+{"ok":false,"error":"sensor_id is required."}
+{"ok":false,"error":"This site is disabled."}
 {"ok":false,"error":"Magnitude must be between 0 and 10."}
 {"ok":false,"error":"Send both latitude and longitude, or neither."}
+{"ok":false,"error":"Too many requests. Try again in a minute."}
 ```
 
 ## ESP32 example
@@ -108,11 +121,18 @@ Before uploading it, edit:
 WIFI_SSID
 WIFI_PASSWORD
 SERVER_URL
-API_TOKEN
-SENSOR_ID      // match Sensor Sites -> device_key, e.g. sensor-a-01
+API_TOKEN      // copy from Sensor Sites when the site is created/regenerated
+DEVICE_KEY     // must match the site's device key, e.g. sensor-a-01
 VIBRATION_PIN  // digital output from your vibration sensor
 BUZZER_PIN     // optional sound output
 ```
+
+At boot the sketch prints the **Device key**, a **token hint** (for example
+`777ce2...193d`) and the API URL. Compare the hint with the **Token** column in
+Sensor Sites to confirm the right token was pasted. If `API_TOKEN` is still the
+placeholder, the sketch warns and skips sending. Rejected requests print a plain
+reason (`401` → regenerate token / check `DEVICE_KEY`; `403` → site disabled;
+`429` → rate limited).
 
 **Production** (`quaketrack.tech`, HTTPS) is already set in `SERVER_URL`:
 
@@ -170,5 +190,7 @@ client.setCACert(ROOT_CA);   // instead of setInsecure()
 - Magnitude: 0 to 10 (vibration sensor uses `2`, `4`, `6`)
 - `duration_sec`: 0 to 86400
 - Depth (if sent): 0 to 700 km
+- Rate limit: 600 requests per minute per IP, 120 per minute per device key.
+  Over the limit returns HTTP `429` with `Retry-After: 60`
 
 The endpoint does not accept arbitrary sensor values such as temperature or humidity. For a binary vibration sensor, `magnitude` carries derived intensity in a magnitude-like field because events are stored in the existing `earthquakes` table; it is **not** a calibrated earthquake magnitude.

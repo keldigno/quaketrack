@@ -10,7 +10,6 @@ define('DB_USER',         getenv('DB_USER')      ?: 'root');           // online
 define('DB_PASS',         getenv('DB_PASS')      ?: '');               // online: the strong password you created
 define('SHOW_ERRORS',     filter_var(getenv('SHOW_ERRORS') ?: '0', FILTER_VALIDATE_BOOLEAN)); // set to true ONLY while fixing problems, then back to false
 define('ALARM_HOLD_SEC',  (int)(getenv('ALARM_HOLD_SEC') ?: '3'));    // alarm badge stays ON this many seconds after a detected vibration
-define('IOT_API_KEY_HASH',getenv('IOT_API_KEY_HASH') ?: '3220b21b773ae454d6e59439a4b8ed53304a99a8a83043526b4d079d86e082fe'); // SHA-256 of the IoT device token
 // =======================================================================
 
 // Hide error details from visitors (they are written to the server log instead).
@@ -87,10 +86,10 @@ function intensity_label($mag) {
 }
 
 // ======================= DATABASE UPDATE (runs by itself, once per visitor session) =======================
-// Adds what the app needs: sites table, duration_sec and site_id columns on earthquakes.
-// Safe to run many times.
+// Adds what the app needs: sites table, per-device tokens, rate-limit counters,
+// and the duration_sec / site_id columns on earthquakes. Safe to run many times.
 function ensure_schema($pdo) {
-    if (!empty($_SESSION['schema_ok_v3'])) return;
+    if (!empty($_SESSION['schema_ok_v4'])) return;
     try {
         $pdo->exec('CREATE TABLE IF NOT EXISTS app_state (k VARCHAR(40) PRIMARY KEY, v VARCHAR(255) NOT NULL)');
         // Table of vibration sensor sites (admin-managed names keyed by device token).
@@ -99,8 +98,35 @@ function ensure_schema($pdo) {
             name VARCHAR(100) NOT NULL UNIQUE,
             device_key VARCHAR(60) NULL UNIQUE,
             notes VARCHAR(300) NULL,
+            device_token_hash VARCHAR(255) NULL,
+            device_token_hint VARCHAR(24) NULL,
+            device_token_created_at DATETIME NULL,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            last_seen_at DATETIME NULL,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
+        // Per-minute request counters for the IoT API (one row per rate-limit bucket).
+        $pdo->exec('CREATE TABLE IF NOT EXISTS request_limits (
+            bucket CHAR(64) PRIMARY KEY,
+            hits INT NOT NULL DEFAULT 0,
+            expires_at DATETIME NOT NULL
+        )');
+        // Existing sites gain per-device token and status columns.
+        if (!$pdo->query("SHOW COLUMNS FROM sites LIKE 'device_token_hash'")->fetch()) {
+            $pdo->exec('ALTER TABLE sites ADD COLUMN device_token_hash VARCHAR(255) NULL AFTER notes');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM sites LIKE 'device_token_hint'")->fetch()) {
+            $pdo->exec('ALTER TABLE sites ADD COLUMN device_token_hint VARCHAR(24) NULL AFTER device_token_hash');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM sites LIKE 'device_token_created_at'")->fetch()) {
+            $pdo->exec('ALTER TABLE sites ADD COLUMN device_token_created_at DATETIME NULL AFTER device_token_hint');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM sites LIKE 'is_active'")->fetch()) {
+            $pdo->exec('ALTER TABLE sites ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER device_token_created_at');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM sites LIKE 'last_seen_at'")->fetch()) {
+            $pdo->exec('ALTER TABLE sites ADD COLUMN last_seen_at DATETIME NULL AFTER is_active');
+        }
         $hasDuration = $pdo->query("SHOW COLUMNS FROM earthquakes LIKE 'duration_sec'")->fetch();
         if (!$hasDuration) {
             $pdo->exec('ALTER TABLE earthquakes ADD COLUMN duration_sec INT NULL AFTER depth_km');
@@ -114,7 +140,7 @@ function ensure_schema($pdo) {
         if (!$hasName) {
             $pdo->exec('ALTER TABLE users ADD COLUMN name VARCHAR(80) NULL AFTER username');
         }
-        $_SESSION['schema_ok_v3'] = true;
+        $_SESSION['schema_ok_v4'] = true;
     } catch (PDOException $e) {
         error_log('Schema update failed: ' . $e->getMessage());   // never break the page because of this
     }
@@ -134,6 +160,45 @@ function get_state($pdo, $key, $default = null) {
 function set_state($pdo, $key, $value) {
     $pdo->prepare('INSERT INTO app_state (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)')
         ->execute([$key, (string)$value]);
+}
+
+// ======================= DEVICE TOKENS =======================
+// Every sensor site has its own token. The plain token is shown once when it is
+// created; only a bcrypt hash is stored, so it cannot be read back later.
+function new_device_token() {
+    return bin2hex(random_bytes(24));   // 48 hex characters
+}
+
+// Short, non-secret label so an admin can tell tokens apart in the sites list.
+function device_token_hint($token) {
+    return substr($token, 0, 6) . "\u{2026}" . substr($token, -4);
+}
+
+// Per-minute request limiter for the IoT API. Buckets are named "scope:value".
+// Ends the request with 429 when the bucket is over its limit.
+function api_throttle($pdo, $bucket, $limit) {
+    $key = hash('sha256', $bucket);
+    try {
+        $pdo->prepare('INSERT INTO request_limits (bucket, hits, expires_at)
+                       VALUES (?, 1, DATE_ADD(NOW(), INTERVAL 1 MINUTE))
+                       ON DUPLICATE KEY UPDATE
+                         hits = IF(expires_at <= NOW(), 1, hits + 1),
+                         expires_at = IF(expires_at <= NOW(), DATE_ADD(NOW(), INTERVAL 1 MINUTE), expires_at)')
+            ->execute([$key]);
+        $stmt = $pdo->prepare('SELECT hits FROM request_limits WHERE bucket = ?');
+        $stmt->execute([$key]);
+        $hits = (int)$stmt->fetchColumn();
+    } catch (PDOException $e) {
+        error_log('Rate limit check failed: ' . $e->getMessage());
+        return;   // never reject a reading just because the limiter is unavailable
+    }
+    if ($hits > $limit) {
+        header('Retry-After: 60');
+        http_response_code(429);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => 'Too many requests. Try again in a minute.']);
+        exit;
+    }
 }
 
 // Download a web page (tries cURL first, then file_get_contents). Returns the text, or null if it failed.

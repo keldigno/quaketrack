@@ -111,7 +111,7 @@ Only `0 → 1` rising-edge vibration triggers are sent; idle `0` readings are no
 
 ### Managing sensor sites
 
-Open **Sensor Sites** in the admin area (`sites.php`) to add/edit/delete sites. A site has a **name** plus an optional **device key**; set the ESP32's `SENSOR_ID` to that device key so events are labeled with the right site name. On an existing database, `ensure_schema()` adds the `sites`, `duration_sec`, and `site_id` pieces automatically; fresh imports get them from `database/database.sql`.
+Open **Sensor Sites** in the admin area (`sites.php`) to add/edit/delete sites. A site has a **name** plus a **device key**; set the ESP32's `DEVICE_KEY` to that device key so events are labeled with the right site name. Each site also gets its own **device token**, shown once when the site is created (use **Generate/Regenerate token** for existing sites) — copy it into the ESP32 sketch as `API_TOKEN`. The list shows **Last seen**, which updates whenever the server accepts a reading. On an existing database, `ensure_schema()` adds the `sites`, token, and rate-limit pieces automatically; fresh imports get them from `database/database.sql`.
 
 ### Reviewing old earthquake rows
 

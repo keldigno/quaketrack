@@ -13,7 +13,6 @@ services:
       SHOW_ERRORS: "false"
       SYNC_EVERY: "300"
       SYNC_MIN_MAG: "2.5"
-      IOT_API_KEY_HASH: ${IOT_API_KEY_HASH}
     depends_on:
       db:
         condition: service_started

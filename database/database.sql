@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS sites (
   name VARCHAR(100) NOT NULL UNIQUE,
   device_key VARCHAR(60) NULL UNIQUE,
   notes VARCHAR(300) NULL,
+  device_token_hash VARCHAR(255) NULL,   -- bcrypt hash of the site's device token (never plaintext)
+  device_token_hint VARCHAR(24) NULL,    -- short label such as "a1b2c3…9f0e"
+  device_token_created_at DATETIME NULL, -- when the token was generated/rotated
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  last_seen_at DATETIME NULL,            -- last accepted reading from this device
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -50,10 +55,17 @@ CREATE TABLE IF NOT EXISTS app_state (
   v VARCHAR(255) NOT NULL
 );
 
+-- Table 6: per-minute counters for IoT API rate limiting
+CREATE TABLE IF NOT EXISTS request_limits (
+  bucket CHAR(64) PRIMARY KEY,          -- sha256 of "scope:value", e.g. "sensor-ip:1.2.3.4"
+  hits INT NOT NULL DEFAULT 0,
+  expires_at DATETIME NOT NULL
+);
+
 -- Default login: admin / Quake2026   (CHANGE IT after the first login!)
 INSERT IGNORE INTO users (username, password) VALUES ('admin', '$2y$10$Da5jDQudOOhA14GlpuUt7uECyojaLs13nbrt4dUD7mu0gkIWqSd8u');
 
--- Seed one demo site (device_key should match the ESP32's SENSOR_ID).
+-- Seed one demo site (device_key should match the ESP32's DEVICE_KEY).
 INSERT IGNORE INTO sites (name, device_key, notes) VALUES ('Sensor Site A', 'sensor-a-01', 'Main vibration sensor');
 
 -- Sample vibration events, only added when the table is empty.

@@ -12,8 +12,8 @@
   Required edits:
     1. WIFI_SSID and WIFI_PASSWORD
     2. SERVER_URL
-    3. API_TOKEN
-    4. SENSOR_ID      (must match a Sensor Sites "device key", e.g. sensor-a-01)
+    3. DEVICE_KEY    (Sensor Sites -> Device key, e.g. sensor-a-01)
+    4. API_TOKEN     (Sensor Sites -> Generate token; 48 characters, shown once)
     5. VIBRATION_PIN / BUZZER_PIN for your wiring
 
   Behavior:
@@ -43,8 +43,9 @@ const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 // Production (quaketrack.tech domain, HTTPS):
 const char* SERVER_URL = "https://quaketrack.tech/api/readings.php";
 
-const char* API_TOKEN  = "PASTE_DEVICE_TOKEN_HERE";
-const char* SENSOR_ID  = "sensor-a-01";   // must match Sensor Sites -> device_key
+// --- Device identity (copy both from Sensor Sites) --------------------------
+const char* DEVICE_KEY = "sensor-a-01";                 // Sensor Sites -> Device key
+const char* API_TOKEN  = "PASTE_DEVICE_TOKEN_HERE";     // 48-char token, shown only once
 
 const int VIBRATION_PIN = 26;             // digital vibration sensor output
 const int BUZZER_PIN    = 14;             // buzzer / sound output (optional)
@@ -72,6 +73,18 @@ bool soundOn       = false;
 // Recent rising-edge times (millis) for intensity classification.
 unsigned long triggerTimes[8];
 int triggerCount = 0;
+
+// True once a real token has been pasted from Sensor Sites.
+bool tokenConfigured() {
+  return strlen(API_TOKEN) >= 12 && String(API_TOKEN) != "PASTE_DEVICE_TOKEN_HERE";
+}
+
+// Short label that matches the Token column in Sensor Sites, e.g. "777ce2...193d".
+String tokenHint() {
+  String token = String(API_TOKEN);
+  if (token.length() < 12) return "(not set)";
+  return token.substring(0, 6) + "..." + token.substring(token.length() - 4);
+}
 
 // Drive an active-high or active-low buzzer correctly.
 void setBuzzer(bool on) {
@@ -107,6 +120,17 @@ void setup() {
   printHostLookup("DNS lookup", "pool.ntp.org");
   String api = apiHost();
   printHostLookup("DNS lookup", api.c_str());
+
+  Serial.println();
+  Serial.println("--- QuakeTrack device setup ---");
+  Serial.print("Device key: "); Serial.println(DEVICE_KEY);
+  Serial.print("Token hint: "); Serial.println(tokenHint());
+  Serial.print("API:        "); Serial.println(SERVER_URL);
+  if (!tokenConfigured()) {
+    Serial.println("[!] API_TOKEN is not set.");
+    Serial.println("    Open Sensor Sites, click Generate token, and paste it into API_TOKEN.");
+  }
+  Serial.println("-------------------------------");
 
   syncClock();
 }
@@ -235,6 +259,11 @@ bool syncClock() {
 }
 
 void sendReading(float intensity) {
+  if (!tokenConfigured()) {
+    Serial.println("Not sending: API_TOKEN is not set (Sensor Sites -> Generate token).");
+    return;
+  }
+
   unsigned long timestamp = (unsigned long)time(nullptr);
   unsigned long durationSec = HOLD_MS / 1000UL;
   bool clockValid = timestamp >= 100000UL;
@@ -242,11 +271,11 @@ void sendReading(float intensity) {
   // Timestamp is optional. With a valid NTP clock we send device time;
   // otherwise the server stamps event time on receipt. The event is never dropped.
   String payload = "{";
-  payload += "\"sensor_id\":\"" + String(SENSOR_ID) + "\",";
+  payload += "\"sensor_id\":\"" + String(DEVICE_KEY) + "\",";
   if (clockValid) payload += "\"timestamp\":" + String(timestamp) + ",";
   payload += "\"magnitude\":" + String(intensity, 1) + ",";
   payload += "\"duration_sec\":" + String(durationSec) + ",";
-  payload += "\"notes\":\"Vibration detected from ESP32 sensor " + String(SENSOR_ID) + "\"";
+  payload += "\"notes\":\"Vibration detected from ESP32 sensor " + String(DEVICE_KEY) + "\"";
   payload += "}";
 
   Serial.println("Sending:");
@@ -274,7 +303,7 @@ void sendReading(float intensity) {
   }
 
   http.addHeader("Content-Type", "application/json");
-  http.addHeader("Authorization", String("Bearer ") + API_TOKEN);
+  http.addHeader("X-Device-Token", API_TOKEN);
   http.setTimeout(15000);
 
   int status = http.POST(payload);
@@ -282,10 +311,28 @@ void sendReading(float intensity) {
 
   Serial.print("HTTP status: ");
   Serial.println(status);
-  Serial.print("HTTP error: ");
-  Serial.println(http.errorToString(status));
+  if (status < 0) {
+    Serial.print("HTTP error: ");
+    Serial.println(http.errorToString(status));
+  }
   Serial.print("Response: ");
   Serial.println(response);
+
+  if (status == 201) {
+    Serial.println("Reading accepted.");
+  } else if (status == 401) {
+    Serial.println("Token rejected. Open Sensor Sites, regenerate the token,");
+    Serial.println("paste it into API_TOKEN, and check DEVICE_KEY matches the site.");
+  } else if (status == 403) {
+    Serial.println("This site is disabled in Sensor Sites. Enable it, then retry.");
+  } else if (status == 429) {
+    Serial.print("Rate limited. Retry-After: ");
+    Serial.println(http.header("Retry-After"));
+  } else if (status == 422) {
+    Serial.println("The server rejected the payload (see response above).");
+  } else if (status >= 500) {
+    Serial.println("Server error. The reading will be retried on the next vibration.");
+  }
 
   if (status < 0) {
     // Can this device resolve the API hostname at all?
