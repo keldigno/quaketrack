@@ -11,7 +11,7 @@
 <body>
 <div class="layout">
   <div class="sidebar">
-    <div class="brand">Quake<span>Track</span></div>
+    <a href="index.php"> <div class="brand">Quake<span>Track</span></div> </a>
     <a href="dashboard.php"   class="<?= $page == 'dashboard' ? 'active' : '' ?>">Dashboard</a>
     <a href="records.php"     class="<?= $page == 'records'   ? 'active' : '' ?>">Vibration Records</a>
     <a href="sites.php"       class="<?= $page == 'sites'     ? 'active' : '' ?>">Sensor Sites</a>
