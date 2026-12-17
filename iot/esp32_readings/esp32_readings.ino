@@ -37,8 +37,8 @@
 #include <HTTPClient.h>
 #include <time.h>
 
-const char* WIFI_SSID     = "YOUR_WIFI_NAME";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+const char* WIFI_SSID     = "haerin";
+const char* WIFI_PASSWORD = "Zen88881011";
 
 // Production (quaketrack.tech domain, HTTPS):
 const char* SERVER_URL = "https://quaketrack.tech/api/readings.php";
