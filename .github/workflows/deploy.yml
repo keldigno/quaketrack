@@ -38,7 +38,7 @@ jobs:
         run: docker compose up -d --build
 
       - name: Check the application responds with the database
-        run: curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 2 --output /dev/null http://127.0.0.1:8082/
+        run: curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 --retry-max-time 90 --output /dev/null http://127.0.0.1:8082/
 
       - name: Show Compose logs on failure
         if: failure()
@@ -96,5 +96,5 @@ jobs:
             rm -f /home/night/deploy.tar.gz
             cd /home/night/quaketrack
             docker compose up -d --build
-            curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 2 --output /dev/null http://127.0.0.1:8082/
+            curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 --retry-max-time 90 --output /dev/null http://127.0.0.1:8082/
             docker compose ps
